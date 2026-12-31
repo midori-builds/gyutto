@@ -68,6 +68,16 @@ uv run gyutto-cli "Episode 01.mkv" --skip 1:30-3:00 --format opus
 uv run gyutto-cli --help
 ```
 
+## Releases
+
+`.github/workflows/tests.yml` tests every push on macOS and Windows. To make a release:
+
+1. Raise the version with `uv version --bump minor` (or `patch`), then commit and push it.
+2. Tag that commit with the same number and push the tag: `git tag v0.2.0`, `git push origin v0.2.0`
+3. `release.yml` builds both apps and puts them in a draft release. Check it, then publish it.
+
+The apps aren't signed, so macOS and Windows warn about them the first time they're opened.
+
 ## Code layout
 
 - `src/gyutto/core/`: all processing, with no UI code

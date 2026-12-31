@@ -26,6 +26,7 @@ gyutto = "gyutto.ui.app:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
+build = ["pyinstaller>=6.10", "pillow>=10"]
 
 [build-system]
 requires = ["hatchling"]

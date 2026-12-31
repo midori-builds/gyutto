@@ -1,0 +1,88 @@
+# Builds the Mac and Windows apps when you push a version tag such as v0.1.0,
+# then puts them in a draft release for you to look over and publish.
+#
+# Started by hand from the Actions tab, it only builds. The apps are then at the
+# bottom of that run's page, under "Artifacts".
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            file: Gyutto-macOS.zip
+          - os: windows-latest
+            file: Gyutto-Windows.zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Check that the tag matches the version in pyproject.toml
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version="v$(uv version --short)"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME but pyproject.toml says $version"
+            exit 1
+          fi
+
+      - name: Run the tests
+        run: uv run --locked pytest
+
+      - name: Build the app
+        run: uv run --locked --group build pyinstaller packaging/gyutto.spec --noconfirm
+
+      - name: Check that the built app works
+        run: uv run --locked python packaging/check.py
+
+      - name: Zip it (macOS)
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent dist/Gyutto.app ${{ matrix.file }}   # keeps the app's links intact
+
+      - name: Zip it (Windows)
+        if: runner.os == 'Windows'
+        run: Compress-Archive -Path dist/Gyutto -DestinationPath ${{ matrix.file }}
+
+      - name: Save the zip
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.file }}
+          path: ${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: build   # wait for both systems to succeed
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # needed to create a release
+    steps:
+      - name: Collect the zips
+        uses: actions/download-artifact@v8
+        with:
+          path: apps
+          merge-multiple: true
+
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}   # GitHub provides this automatically
+        run: |
+          gh release create "$GITHUB_REF_NAME" apps/*.zip \
+            --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "Gyutto $GITHUB_REF_NAME"
