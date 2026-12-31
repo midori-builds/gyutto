@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import numpy as np
 from PySide6.QtCore import QEvent, QLineF, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPalette, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QPainter, QPalette, QPen, QPolygonF
 from PySide6.QtWidgets import QToolTip, QWidget
 
 from ..core.edits import CUT, KEEP, Session, Trim, adjust, apply
@@ -17,7 +17,6 @@ RULER = 24
 LANE = 7  # strip at the bottom showing the user's own changes
 GRAB = 5  # pixels either side of an edge that count as touching it
 MIN_SPAN = 1.0
-CUT_COLOR = QColor("#d9822b")
 
 
 class Waveform(QWidget):
@@ -142,8 +141,9 @@ class Waveform(QWidget):
         for edit in self.session.edits:
             x0, x1 = self.x_at(edit.start), self.x_at(edit.end)
             if x1 >= 0 and x0 <= w:
-                color = CUT_COLOR if edit.kind == CUT else accent
-                p.fillRect(QRectF(x0, h - LANE + 1, max(2.0, x1 - x0), LANE - 1), color)
+                # Striped for cuts, solid for keeps, so it works with any accent color
+                fill = QBrush(text, Qt.BrushStyle.BDiagPattern) if edit.kind == CUT else QBrush(accent)
+                p.fillRect(QRectF(x0, h - LANE + 1, max(2.0, x1 - x0), LANE - 1), fill)
 
         if self.selection:
             x0, x1 = self.x_at(self.selection[0]), self.x_at(self.selection[1])

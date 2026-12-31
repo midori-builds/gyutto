@@ -22,6 +22,14 @@ AUDIO_EXTS = {".mp3", ".m4a", ".m4b", ".aac", ".opus", ".ogg", ".flac", ".wav", 
 MEDIA_EXTS = VIDEO_EXTS | AUDIO_EXTS
 IMAGE_SUB_CODECS = {"hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub", "dvb_subtitle", "dvbsub", "xsub"}
 
+LANGUAGES = {
+    "jpn": "Japanese", "ja": "Japanese", "eng": "English", "en": "English", "kor": "Korean",
+    "ko": "Korean", "chi": "Chinese", "zho": "Chinese", "zh": "Chinese", "spa": "Spanish",
+    "es": "Spanish", "fre": "French", "fra": "French", "fr": "French", "ger": "German",
+    "deu": "German", "de": "German", "por": "Portuguese", "pt": "Portuguese", "ita": "Italian",
+    "it": "Italian", "rus": "Russian", "ru": "Russian", "ara": "Arabic", "ar": "Arabic",
+}
+
 # name -> (extension, ffmpeg encoder arguments)
 FORMATS: dict[str, tuple[str, list[str]]] = {
     "MP3": (".mp3", ["-c:a", "libmp3lame", "-q:a", "3", "-f", "mp3"]),
@@ -53,12 +61,9 @@ class Track:
 
     @property
     def label(self) -> str:
-        parts = [str(self.index + 1)]
-        if self.language and self.language != "und":
-            parts.append(self.language)
-        if self.title:
-            parts.append(self.title)
-        return " · ".join(parts)
+        language = "" if self.language == "und" else LANGUAGES.get(self.language, self.language)
+        name = " · ".join(part for part in (language, self.title) if part)
+        return f"{self.index + 1}. {name}" if name else f"Track {self.index + 1}"
 
 
 @dataclass

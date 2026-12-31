@@ -89,3 +89,5 @@ Music removal uses the UVR-MDX-NET-Voc_FT model from
 [Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) by Anjok07,
 aufr33 and contributors, built on [MDX-Net](https://github.com/kuielab/mdx-net) by KUIELab.
 The model is downloaded from UVR's own release page and isn't part of this repo.
+
+Icons are from [Lucide](https://lucide.dev) (ISC, licence in `src/gyutto/data/icons/`).
