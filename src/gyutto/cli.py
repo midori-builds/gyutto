@@ -20,10 +20,22 @@ def skip_range(text: str) -> tuple[float, float]:
     return start, end
 
 
+def benchmark() -> None:
+    from .core import music
+
+    print("Preparing the model...")
+    model = music.simplify(music.ensure_model())
+    print("Timing each option (this can take a minute)...")
+    for name, (seconds, error) in music.benchmark(model).items():
+        episode = seconds * 23 * 60 * music.RATE / music.CHUNK / 60
+        print(f"  {name:20} {seconds:6.2f} s per chunk, up to {episode:4.1f} min for a "
+              f"23-minute episode, error {error:.5f}")
+
+
 def main() -> None:
     d = pipeline.Settings()
     p = argparse.ArgumentParser(description="Condense media down to just the speech.")
-    p.add_argument("paths", nargs="+", type=Path, help="files or folders")
+    p.add_argument("paths", nargs="*", type=Path, help="files or folders")
     p.add_argument("-f", "--format", choices=[f.lower() for f in media.FORMATS], default="mp3")
     p.add_argument("-o", "--output-dir", default="", help="default: next to each original")
     p.add_argument("--skip", type=skip_range, action="append", metavar="START-END",
@@ -34,10 +46,17 @@ def main() -> None:
     p.add_argument("--join-gap", type=float, default=d.join_gap)
     p.add_argument("--pause", type=float, default=d.pause)
     p.add_argument("--threshold", type=float, default=d.threshold, help="0-1; lower finds more")
+    p.add_argument("--remove-music", action="store_true",
+                   help="keep only voices (slower; downloads a 64 MB model the first time)")
+    p.add_argument("--benchmark", action="store_true",
+                   help="time music removal on this machine's hardware, then exit")
     a = p.parse_args()
+    if a.benchmark:
+        return benchmark()
 
     fmt = next(f for f in media.FORMATS if f.lower() == a.format)
-    settings = pipeline.Settings(fmt, a.output_dir, a.padding, a.join_gap, a.pause, a.threshold)
+    settings = pipeline.Settings(fmt, a.output_dir, a.padding, a.join_gap, a.pause, a.threshold,
+                                 a.remove_music)
     files = pipeline.collect(a.paths)
     if not files:
         p.error("no media files found")
@@ -63,6 +82,7 @@ def main() -> None:
         except (media.MediaError, OSError) as e:
             failed += 1
             print(f"{path.name}: {e}", file=sys.stderr)
+        job.forget_audio()
     sys.exit(bool(failed))
 
 

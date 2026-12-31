@@ -8,11 +8,16 @@ from pathlib import Path
 
 import numpy as np
 
-from . import media, store, subs, vad
-from .media import Cancelled, MediaError, MediaInfo
-from .ranges import Range, build_keep_list
+from . import media, music, store, subs, vad
+from .media import Cancelled, MediaError, MediaInfo, Source
+from .ranges import Range, build_keep_list, normalize, subtract
 
 SUFFIX = " (condensed)"
+
+# When removing music, speech is searched for twice: a loose pass on the original
+# picks what to clean, then the real pass runs on the cleaned audio.
+LOOSE_THRESHOLD = 0.1
+LOOSE_PADDING = 1.0
 
 
 @dataclass
@@ -23,6 +28,7 @@ class Settings:
     join_gap: float = 0.6
     pause: float = 0.3
     threshold: float = 0.5  # speech detection: lower finds more, but lets more noise in
+    remove_music: bool = False
 
 
 @dataclass
@@ -39,6 +45,21 @@ class Job:
     out_length: float = 0.0
     # Detection is the slow part, so changing padding etc. shouldn't repeat it
     _probs: dict[int, tuple[np.ndarray, float]] = field(default_factory=dict, repr=False)
+    _cleaned: dict[int, music.CleanedAudio] = field(default_factory=dict, repr=False)
+
+    def original(self) -> Source:
+        return Source.of(self.path, self.info.audio[self.audio_track])
+
+    def cleaned(self) -> music.CleanedAudio:
+        if self.audio_track not in self._cleaned:
+            self._cleaned[self.audio_track] = music.CleanedAudio(self.original().channels)
+        return self._cleaned[self.audio_track]
+
+    def forget_audio(self) -> None:
+        """Delete the cleaned copies; they're large and can be made again."""
+        for copy in self._cleaned.values():
+            copy.close()
+        self._cleaned.clear()
 
     def load(self) -> None:
         """Read the file, then restore any edits saved from last time."""
@@ -75,21 +96,19 @@ def output_path(job: Job, settings: Settings) -> Path:
         n += 1
 
 
-def find_speech(job: Job, settings: Settings, progress, check) -> tuple[list[Range], float]:
-    duration = job.info.duration
-    if job.source.startswith("track:"):
-        return subs.from_track(job.path, int(job.source[6:])), duration or float("inf")
-    if job.source.startswith("file:"):
-        return subs.from_file(Path(job.source[5:])), duration or float("inf")
+def detect(source: Source, duration: float, progress, check) -> tuple[np.ndarray, float]:
+    total = max(1.0, duration * vad.RATE)
+    blocks = media.decode(source, vad.RATE, 1, check)
+    return vad.speech_probabilities(blocks, lambda n: progress(min(1.0, n / total)))
 
-    if job.audio_track not in job._probs:
-        blocks = media.decode(job.path, job.audio_track, vad.RATE, 1, check)
-        total = max(1.0, duration * vad.RATE)
-        job._probs[job.audio_track] = vad.speech_probabilities(
-            blocks, lambda n: progress(min(1.0, n / total))
-        )
-    probs, length = job._probs[job.audio_track]
-    return vad.probabilities_to_ranges(probs, settings.threshold), length
+
+def subtitle_ranges(job: Job) -> list[Range] | None:
+    kind, _, value = job.source.partition(":")
+    if kind == "track":
+        return subs.from_track(job.path, int(value))
+    if kind == "file":
+        return subs.from_file(Path(value))
+    return None
 
 
 def run(
@@ -102,26 +121,76 @@ def run(
         if cancelled():
             raise Cancelled
 
+    def stage(name: str, start: float, end: float) -> Callable[[float], None]:
+        """Map one stage's own 0-1 onto its share of the progress bar."""
+        progress(name, start)
+        return lambda f: progress(name, start + f * (end - start))
+
+    def keep_list(speech: list[Range]) -> list[Range]:
+        if not speech:
+            raise MediaError("No speech found")
+        keep = build_keep_list(speech, duration, job.skips, settings.padding, settings.join_gap)
+        if not keep:
+            raise MediaError("The skipped sections cover all the speech")
+        return keep
+
     if job.info is None:
         job.load()
     check()
-    progress("Finding speech", 0.0)
-    speech, duration = find_speech(
-        job, settings, lambda f: progress("Finding speech", f * 0.5), check
-    )
-    if not speech:
-        raise MediaError("No speech found")
-    keep = build_keep_list(speech, duration, job.skips, settings.padding, settings.join_gap)
-    if not keep:
-        raise MediaError("The skipped sections cover all the speech")
+    original = job.original()
+    duration = job.info.duration or float("inf")
+    speech = subtitle_ranges(job)
 
-    # Step 2, music removal, goes here: it gets `keep` and hands cleaned audio to export.
+    # Cleaning takes nearly all the time when it's on, so it gets most of the bar
+    clean = settings.remove_music
+    found, saving = (0.05, 0.93) if clean else (0.5, 0.5)
+    if clean:
+        model = music.ensure_model(stage("Downloading model (first time only)", 0, 1), check)
 
-    progress("Saving", 0.5)
+    if speech is None:
+        if job.audio_track not in job._probs:
+            job._probs[job.audio_track] = detect(
+                original, job.info.duration, stage("Finding speech", 0, found), check
+            )
+        probs, duration = job._probs[job.audio_track]
+        threshold = min(LOOSE_THRESHOLD, settings.threshold) if clean else settings.threshold
+        found_speech = vad.probabilities_to_ranges(probs, threshold)
+    else:
+        found_speech = speech
+
+    source = original
+    if clean:
+        copy = job.cleaned()
+
+        progress("Preparing", found)
+        separator = music.get_separator(model)
+        check()
+
+        def fill(ranges: list[Range], start: float, end: float) -> None:
+            copy.fill(
+                ranges,
+                lambda: media.decode(original, music.RATE, original.channels, check),
+                separator,
+                stage(f"Removing music ({separator.device})", start, end),
+                check,
+            )
+
+        if speech is None:
+            if not found_speech:
+                raise MediaError("No speech found")
+            loose = normalize([(max(0.0, s - LOOSE_PADDING), e + LOOSE_PADDING) for s, e in found_speech])
+            fill(subtract(loose, job.skips), found, 0.9)
+            probs, _ = detect(copy.source, duration, stage("Finding speech", 0.9, 0.92), check)
+            found_speech = vad.probabilities_to_ranges(probs, settings.threshold)
+        keep = keep_list(found_speech)
+        fill(keep, 0.92 if speech is None else found, saving)  # padding can reach past the first pass
+        source = copy.source
+    else:
+        keep = keep_list(found_speech)
+
     out = output_path(job, settings)
     length = media.export(
-        job.path, job.info.audio[job.audio_track], keep, settings.pause, settings.format, out,
-        lambda f: progress("Saving", 0.5 + f * 0.5), check,
+        source, keep, settings.pause, settings.format, out, stage("Saving", saving, 1), check
     )
     job.keep, job.output, job.out_length = keep, out, length
     job.in_length = job.info.duration or duration

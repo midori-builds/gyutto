@@ -23,9 +23,17 @@ The first run downloads the dependencies. FFmpeg comes with them.
    - pick the audio track (Japanese is chosen when it's labelled)
    - cut using subtitles instead of speech detection
    - press **Edit** to list sections to skip, such as the OP and ED
-3. Press **Start**. Double-click a finished file's name to play the result.
+3. Tick **Remove music** if you want the background music gone.
+4. Press **Start**. Double-click a finished file's name to play the result.
 
 Edits are remembered per file, so you can close the app and carry on later.
+
+## Removing music
+
+This drops the background music. Some sound effects may go too. Singing counts as a voice,
+so skip the OP, ED and insert songs yourself. The first run downloads a 64 MB model.
+It's much slower than plain cutting. The app times your processor and graphics chip once, then
+uses the fastest. `uv run gyutto-cli --benchmark` shows those times.
 
 ## If the result sounds off
 
@@ -52,6 +60,7 @@ uv run gyutto-cli --help
 - `src/gyutto/core/`: all processing, with no UI code
   - `ranges.py`: the keep list, which every way of cutting feeds into
   - `vad.py`, `subs.py`: the two ways to find speech
+  - `music.py`: music removal
   - `media.py`: reading, cutting and encoding
   - `pipeline.py`: runs one job from start to finish
   - `store.py`: remembers per-file edits
@@ -60,3 +69,8 @@ uv run gyutto-cli --help
 
 Speech detection uses [Silero VAD](https://github.com/snakers4/silero-vad) (MIT, licence in
 `src/gyutto/data/`).
+
+Music removal uses the UVR-MDX-NET-Voc_FT model from
+[Ultimate Vocal Remover](https://github.com/Anjok07/ultimatevocalremovergui) by Anjok07,
+aufr33 and contributors, built on [MDX-Net](https://github.com/kuielab/mdx-net) by KUIELab.
+The model is downloaded from UVR's own release page and isn't part of this repo.

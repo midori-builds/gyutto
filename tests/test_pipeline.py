@@ -34,7 +34,7 @@ def load(job):
 
 
 def read(path):
-    return np.concatenate(list(media.decode(path, 0, RATE, 1)))[:, 0]
+    return np.concatenate(list(media.decode(media.Source(path, 0, RATE, 1), RATE, 1)))[:, 0]
 
 
 def test_cut_is_exact_whatever_the_block_size():

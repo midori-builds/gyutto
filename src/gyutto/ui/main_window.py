@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout,
     QHBoxLayout, QHeaderView, QLabel, QMainWindow, QProgressBar, QPushButton,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
@@ -172,6 +172,13 @@ class MainWindow(QMainWindow):
         self.join = seconds("join_gap", d.join_gap, "Lines closer together than this are kept as one")
         self.pause = seconds("pause", d.pause, "Silence left where something was cut")
 
+        self.remove_music = QCheckBox("Remove music")
+        self.remove_music.setToolTip(
+            "Removes background music, but not singing. Some sound effects may go too.\n"
+            "Slower, and downloads a 64 MB model the first time.")
+        self.remove_music.setChecked(self.prefs.value("remove_music", False, type=bool))
+        self.remove_music.toggled.connect(self.settings_changed)
+
         self.output_dir = str(self.prefs.value("output_dir", ""))
         self.folder_label = QLabel()
         self.folder_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -192,6 +199,7 @@ class MainWindow(QMainWindow):
         middle.addRow("Join lines closer than", self.join)
         right.addRow("Pause between lines", self.pause)
         right.addRow("Speech sensitivity", self.sensitivity)
+        middle.addRow(self.remove_music)
         box = QHBoxLayout()
         box.setSpacing(28)
         box.addLayout(left, 1)
@@ -203,6 +211,7 @@ class MainWindow(QMainWindow):
         return Settings(
             self.format.currentText(), self.output_dir, self.padding.value(),
             self.join.value(), self.pause.value(), SENSITIVITY[self.sensitivity.currentText()],
+            self.remove_music.isChecked(),
         )
 
     def settings_changed(self) -> None:
@@ -210,6 +219,7 @@ class MainWindow(QMainWindow):
             ("format", self.format.currentText()), ("sensitivity", self.sensitivity.currentText()),
             ("padding", self.padding.value()), ("join_gap", self.join.value()),
             ("pause", self.pause.value()), ("output_dir", self.output_dir),
+            ("remove_music", self.remove_music.isChecked()),
         ):
             self.prefs.setValue(key, value)
         for row in self.rows:
@@ -299,6 +309,7 @@ class MainWindow(QMainWindow):
             if row.state != "running":
                 i = self.rows.index(row)
                 self.table.removeRow(i)
+                row.job.forget_audio()
                 del self.rows[i]
         self.refresh()
 
@@ -427,8 +438,11 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self.stopping = True
+        self.hide()  # stopping can take a few seconds while music is being removed
         if self.runner:
             self.runner.cancel()
             self.runner.wait()
         self.loader.stop()
+        for row in self.rows:
+            row.job.forget_audio()
         event.accept()

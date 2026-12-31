@@ -72,6 +72,21 @@ class MediaInfo:
         return next((t.index for t in self.audio if t.language in ("jpn", "ja", "jp")), 0)
 
 
+@dataclass(frozen=True)
+class Source:
+    """Audio to read: a track of the user's file, or a cleaned copy of it."""
+
+    path: Path
+    track: int
+    rate: int
+    channels: int  # surround is read as stereo; mono stays mono
+    input_args: tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, path: Path, track: Track) -> Source:
+        return cls(path, track.index, min(track.rate, 48000), min(track.channels, 2))
+
+
 def probe(path: Path) -> MediaInfo:
     try:
         with av.open(path) as c:
@@ -137,7 +152,7 @@ def ffmpeg(args: list[str], **popen) -> Iterator[subprocess.Popen]:
 
 
 def decode(
-    path: Path, track: int, rate: int, channels: int, check: Callable[[], None] = lambda: None
+    source: Source, rate: int, channels: int, check: Callable[[], None] = lambda: None
 ) -> Iterator[np.ndarray]:
     """Yield float32 blocks shaped (samples, channels).
 
@@ -146,7 +161,7 @@ def decode(
     """
     layout = "mono" if channels == 1 else "stereo"
     af = f"aresample={rate}:async=1:first_pts=0:rematrix_maxval=1:out_chlayout={layout}"
-    args = ["-i", str(path), "-map", f"0:a:{track}", "-af", af, "-f", "f32le", "pipe:1"]
+    args = [*source.input_args, "-i", str(source.path), "-map", f"0:a:{source.track}", "-af", af, "-f", "f32le", "pipe:1"]
     frame = 4 * channels
     with ffmpeg(args, stdout=subprocess.PIPE) as proc:
         while data := proc.stdout.read(frame * 65536):
@@ -184,8 +199,7 @@ def cut_blocks(
 
 
 def export(
-    path: Path,
-    track: Track,
+    source: Source,
     keep: list[Range],
     pause: float,
     fmt: str,
@@ -194,14 +208,13 @@ def export(
     check: Callable[[], None] = lambda: None,
 ) -> float:
     """Write the condensed file and return its length in seconds."""
-    rate = min(track.rate, 48000)
-    channels = min(track.channels, 2)  # surround becomes stereo; mono stays mono
+    rate, channels = source.rate, source.channels
     total = max(1, round(keep[-1][1] * rate))
     seen = written = 0
 
     def counted():
         nonlocal seen
-        for block in decode(path, track.index, rate, channels, check):
+        for block in decode(source, rate, channels, check):
             yield block
             seen += len(block)
             progress(min(1.0, seen / total))
