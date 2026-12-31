@@ -22,16 +22,29 @@ The first run downloads the dependencies. FFmpeg comes with them.
 2. Optionally, for each file:
    - pick the audio track (Japanese is chosen when it's labelled)
    - cut using subtitles instead of speech detection
-   - press **Edit** to list sections to skip, such as the OP and ED
+   - press **Edit** to change what gets kept
 3. Tick **Remove music** if you want the background music gone.
 4. Press **Start**. Double-click a finished file's name to play the result.
 
 Edits are remembered per file, so you can close the app and carry on later.
 
+## Editing
+
+In the edit window, lit up means you'll hear it.
+
+- Drag across the waveform, then choose **Cut** (C) or **Keep** (K).
+- Click a highlighted part and press Delete to cut it, or drag its edges.
+- Drag the two flags on the ruler to set where the audio starts and ends.
+- Space plays only the highlighted parts, so you hear the result.
+- Pinch, or Ctrl/Cmd + scroll, to zoom. Shift + click extends the selection.
+
+Chapters named OP, Opening, ED or Ending are cut automatically. Remove them from the list to
+keep them. Your changes stay in place if you switch settings or subtitles.
+
 ## Removing music
 
 This drops the background music. Some sound effects may go too. Singing counts as a voice,
-so skip the OP, ED and insert songs yourself. The first run downloads a 64 MB model.
+so cut the OP, ED and insert songs yourself. The first run downloads a 64 MB model.
 It's much slower than plain cutting. The app times your processor and graphics chip once, then
 uses the fastest. `uv run gyutto-cli --benchmark` shows those times.
 
@@ -59,6 +72,8 @@ uv run gyutto-cli --help
 
 - `src/gyutto/core/`: all processing, with no UI code
   - `ranges.py`: the keep list, which every way of cutting feeds into
+  - `edits.py`: the user's cuts and keeps, and chapter detection
+  - `playback.py`: waveform data and playback
   - `vad.py`, `subs.py`: the two ways to find speech
   - `music.py`: music removal
   - `media.py`: reading, cutting and encoding

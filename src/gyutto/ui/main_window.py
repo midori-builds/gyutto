@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import media, store, subs
+from ..core.edits import Trim
 from ..core.pipeline import Job, Settings, collect
 from ..core.ranges import format_time
 from .edit_dialog import EditDialog
@@ -63,9 +64,9 @@ class Row:
         self.label.setToolTip(text)
         self.status.setCurrentWidget(self.bar if state == "running" else self.label)
 
-    def show_skips(self) -> None:
-        n = len(self.job.skips)
-        self.edit.setText(f"Edit ({n} skipped)" if n else "Edit")
+    def show_edits(self) -> None:
+        n = len(self.job.edits) + (self.job.trim != Trim())
+        self.edit.setText(f"Edit ({n} change{'s' * (n != 1)})" if n else "Edit")
 
 
 class MainWindow(QMainWindow):
@@ -98,7 +99,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.clear_button)
 
         self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(["File", "Audio track", "Cut using", "Skips", "Status"])
+        self.table.setHorizontalHeaderLabels(["File", "Audio track", "Cut using", "Edits", "Status"])
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(40)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -300,7 +301,7 @@ class MainWindow(QMainWindow):
                 row.track.addItem(t.label, t.index)
             row.track.setCurrentIndex(job.audio_track)
             self.fill_sources(row)
-            row.show_skips()
+            row.show_edits()
             row.set_state("waiting", "Waiting")
         self.refresh()
 
@@ -364,14 +365,14 @@ class MainWindow(QMainWindow):
 
     def edit_row(self, row: Row) -> None:
         job = row.job
-        dialog = EditDialog(job.path.name, job.info.duration, job.skips, self)
+        dialog = EditDialog(job, self.settings(), self)
         # The queue may have started this file while the window was open
-        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.skips() != job.skips:
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.session.changed:
             if row.state == "running":
                 self.message.setText(f"{job.path.name} already started, so the change wasn't saved")
                 return
-            job.skips = dialog.skips()
-            row.show_skips()
+            job.edits, job.trim = dialog.session.state
+            row.show_edits()
             self.changed(row)
 
     def open_output(self, r: int, _column: int) -> None:

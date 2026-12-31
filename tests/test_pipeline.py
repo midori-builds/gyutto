@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from gyutto.core import media, pipeline, vad
+from gyutto.core.edits import Edit, Trim
 from gyutto.core.pipeline import Job, Settings
 
 RATE = 48000
@@ -65,7 +66,7 @@ def test_every_format(episode, fmt):
 
 def test_right_audio_is_kept_and_skips_are_cut(episode):
     job = load(episode)
-    job.skips = [(3, 11)]
+    job.edits = (Edit(3, 11),)
     pipeline.run(job, Settings(format="WAV", padding=0, pause=0))
     out = read(job.output)
     assert len(out) == 2 * RATE  # 2-3 s and 11-12 s
@@ -87,11 +88,11 @@ def test_reruns_replace_own_output_but_nothing_else(episode):
 
 def test_edits_are_remembered(episode):
     job = load(episode)
-    job.skips = [(3, 11)]
+    job.edits = (Edit(3, 11),)
     pipeline.run(job, Settings())
     again = Job(job.path)
     again.load()
-    assert again.skips == [(3, 11)] and again.source == job.source
+    assert again.edits == (Edit(3, 11),) and again.source == job.source
 
 
 def test_cancel_leaves_nothing_behind(episode):
@@ -104,8 +105,8 @@ def test_cancel_leaves_nothing_behind(episode):
 
 def test_clear_errors(episode, tmp_path):
     job = load(episode)
-    job.skips = [(0, 20)]
-    with pytest.raises(media.MediaError, match="cover all"):
+    job.edits = (Edit(0, 20),)
+    with pytest.raises(media.MediaError, match="cut all"):
         pipeline.run(job, Settings())
     broken = tmp_path / "broken.mkv"
     broken.write_bytes(b"nope")
@@ -127,3 +128,28 @@ def test_folders_skip_our_own_output(tmp_path):
     for name in ("b.mkv", "a.MP4", "a (condensed).mp3", "a (condensed) 2.mp3", "notes.txt", "._b.mkv"):
         (tmp_path / name).touch()
     assert [p.name for p in pipeline.collect([tmp_path, tmp_path / "b.mkv"])] == ["a.MP4", "b.mkv"]
+
+
+def test_keep_edits_and_trim(episode):
+    job = load(episode)
+    job.edits, job.trim = (Edit(6, 7, "keep"),), Trim(3, 11)
+    pipeline.run(job, Settings(format="WAV", padding=0, pause=0))
+    assert job.keep == [(3, 4), (6, 7), (10, 11)]
+    again = Job(job.path)
+    again.load()
+    assert (again.edits, again.trim) == (job.edits, job.trim)
+
+
+def test_skips_from_the_first_version_still_load(episode):
+    import json
+    from gyutto.core import store
+
+    job = load(episode)
+    store.save(job)
+    f = store._file(job.path)
+    data = json.loads(f.read_text("utf-8"))
+    del data["edits"], data["trim"]
+    f.write_text(json.dumps({**data, "skips": [[3, 11]]}), "utf-8")
+    again = Job(job.path)
+    again.load()
+    assert again.edits == (Edit(3, 11),)

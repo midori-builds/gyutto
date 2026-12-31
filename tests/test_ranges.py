@@ -1,6 +1,6 @@
 import pytest
 
-from gyutto.core.ranges import build_keep_list, format_time, normalize, parse_time, pauses, subtract
+from gyutto.core.ranges import format_time, normalize, parse_time, pauses, smooth, subtract
 
 
 def test_normalize_sorts_joins_and_drops_empty():
@@ -15,13 +15,9 @@ def test_subtract():
     assert subtract([(2, 3)], [(0, 10)]) == []
 
 
-def test_padding_and_joining_never_leak_into_a_skip():
-    keep = build_keep_list([(9.9, 10), (20, 21)], 30, [(10, 20)], padding=0.5, join_gap=100)
-    assert keep == [(9.4, 10), (20, 21.5)]
-
-
-def test_keep_list_stays_inside_the_file():
-    assert build_keep_list([(0.1, 9.9)], 10, [], 0.5, 0) == [(0, 10)]
+def test_smooth_pads_joins_and_stays_inside_the_file():
+    assert smooth([(0.1, 9.9)], 10, 0.5, 0) == [(0, 10)]
+    assert smooth([(1, 2), (3, 4), (8, 9)], 20, 0.25, 0.5) == [(0.75, 4.25), (7.75, 9.25)]
 
 
 def test_pause_is_never_longer_than_the_real_gap():

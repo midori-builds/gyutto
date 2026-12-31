@@ -9,8 +9,9 @@ from pathlib import Path
 import numpy as np
 
 from . import media, music, store, subs, vad
+from .edits import Edits, Trim, apply, chapter_cuts
 from .media import Cancelled, MediaError, MediaInfo, Source
-from .ranges import Range, build_keep_list, normalize, subtract
+from .ranges import Range, smooth
 
 SUFFIX = " (condensed)"
 
@@ -38,13 +39,15 @@ class Job:
     audio_track: int = 0
     # "speech", "track:N" (embedded subtitle N) or "file:/path/to/subs"
     source: str = "speech"
-    skips: list[Range] = field(default_factory=list)
+    edits: Edits = ()
+    trim: Trim = Trim()
     keep: list[Range] = field(default_factory=list)
     output: Path | None = None
     in_length: float = 0.0
     out_length: float = 0.0
     # Detection is the slow part, so changing padding etc. shouldn't repeat it
     _probs: dict[int, tuple[np.ndarray, float]] = field(default_factory=dict, repr=False)
+    _clean_probs: dict[int, np.ndarray] = field(default_factory=dict, repr=False)
     _cleaned: dict[int, music.CleanedAudio] = field(default_factory=dict, repr=False)
 
     def original(self) -> Source:
@@ -65,6 +68,7 @@ class Job:
         """Read the file, then restore any edits saved from last time."""
         self.info = media.probe(self.path)
         self.audio_track = self.info.default_audio
+        self.edits = chapter_cuts(self.info.chapters)
         store.restore(self)
 
 
@@ -111,6 +115,26 @@ def subtitle_ranges(job: Job) -> list[Range] | None:
     return None
 
 
+def preview(job: Job, settings: Settings, check=lambda: None) -> tuple[list[Range], bool]:
+    """Detected speech for the edit window, and whether it's only an estimate.
+
+    With music removal on, the real result comes from the cleaned audio, which
+    only exists once the file has been processed.
+    """
+    duration, estimate = job.info.duration or float("inf"), False
+    speech = subtitle_ranges(job)
+    if speech is None:
+        track = job.audio_track
+        if track not in job._probs:
+            job._probs[track] = detect(job.original(), job.info.duration, lambda f: None, check)
+        probs, duration = job._probs[track]
+        if settings.remove_music:
+            estimate = track not in job._clean_probs
+            probs = job._clean_probs.get(track, probs)
+        speech = vad.probabilities_to_ranges(probs, settings.threshold)
+    return smooth(speech, duration, settings.padding, settings.join_gap), estimate
+
+
 def run(
     job: Job,
     settings: Settings,
@@ -127,11 +151,10 @@ def run(
         return lambda f: progress(name, start + f * (end - start))
 
     def keep_list(speech: list[Range]) -> list[Range]:
-        if not speech:
-            raise MediaError("No speech found")
-        keep = build_keep_list(speech, duration, job.skips, settings.padding, settings.join_gap)
+        base = smooth(speech, duration, settings.padding, settings.join_gap)
+        keep = [(s, min(e, duration)) for s, e in apply(base, job.edits, job.trim) if s < duration]
         if not keep:
-            raise MediaError("The skipped sections cover all the speech")
+            raise MediaError("Your edits cut all the speech" if base else "No speech found")
         return keep
 
     if job.info is None:
@@ -176,11 +199,12 @@ def run(
             )
 
         if speech is None:
-            if not found_speech:
-                raise MediaError("No speech found")
-            loose = normalize([(max(0.0, s - LOOSE_PADDING), e + LOOSE_PADDING) for s, e in found_speech])
-            fill(subtract(loose, job.skips), found, 0.9)
+            loose = apply(smooth(found_speech, duration, LOOSE_PADDING, 0), job.edits, job.trim)
+            if not loose:
+                keep_list(found_speech)  # explains why
+            fill(loose, found, 0.9)
             probs, _ = detect(copy.source, duration, stage("Finding speech", 0.9, 0.92), check)
+            job._clean_probs[job.audio_track] = probs
             found_speech = vad.probabilities_to_ranges(probs, settings.threshold)
         keep = keep_list(found_speech)
         fill(keep, 0.92 if speech is None else found, saving)  # padding can reach past the first pass

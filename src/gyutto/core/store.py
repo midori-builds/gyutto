@@ -1,4 +1,4 @@
-"""Remembers per-file edits (skips, tracks) and the last keep list between runs."""
+"""Remembers per-file edits (cuts, tracks) and the last keep list between runs."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from .edits import CUT, KEEP, Edit, Trim, put
 
 if TYPE_CHECKING:
     from .pipeline import Job
@@ -34,7 +36,8 @@ def save(job: Job, settings: dict | None = None) -> None:
         "path": str(job.path),
         "audio_track": job.audio_track,
         "source": job.source,
-        "skips": job.skips,
+        "edits": [[e.start, e.end, e.kind, e.origin] for e in job.edits],
+        "trim": [job.trim.start, job.trim.end],
         "keep": job.keep,
         "output": str(job.output) if job.output else None,
         "settings": settings,
@@ -51,12 +54,19 @@ def restore(job: Job) -> None:
     """Apply saved edits, ignoring anything that no longer matches the file."""
     try:
         data = json.loads(_file(job.path).read_text(encoding="utf-8"))
-        skips = [(float(a), float(b)) for a, b in data["skips"]]
+        if "edits" in data:  # includes chapter cuts, so ones the user removed stay removed
+            edits = tuple(Edit(float(a), float(b), k, o) for a, b, k, o in data["edits"] if k in (CUT, KEEP))
+            start, end = data["trim"]
+            trim = Trim(float(start), None if end is None else float(end))
+        else:  # saved by a version that only had a list of skips
+            edits, trim = job.edits, Trim()
+            for a, b in data["skips"]:
+                edits = put(edits, Edit(float(a), float(b)))
         track, source = int(data["audio_track"]), str(data["source"])
         output = data.get("output")
     except (OSError, ValueError, KeyError, TypeError):
         return
-    job.skips = skips
+    job.edits, job.trim = edits, trim
     job.output = Path(output) if output else None
     if track < len(job.info.audio):
         job.audio_track = track

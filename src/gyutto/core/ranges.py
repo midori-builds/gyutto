@@ -1,7 +1,7 @@
 """Time ranges, in seconds. Everything that decides what to cut ends up here.
 
 A "keep list" is a sorted list of non-overlapping (start, end) tuples. Export
-reads it today; the waveform editor and retimed subtitles will read it later.
+and the waveform editor read it; retimed subtitles will too.
 """
 
 from __future__ import annotations
@@ -42,17 +42,10 @@ def subtract(ranges: list[Range], remove: list[Range]) -> list[Range]:
     return out
 
 
-def build_keep_list(
-    speech: list[Range],
-    duration: float,
-    skips: list[Range],
-    padding: float,
-    join_gap: float,
-) -> list[Range]:
-    """Skips are applied last, so padding can never leak back into one."""
+def smooth(speech: list[Range], duration: float, padding: float, join_gap: float) -> list[Range]:
+    """Pad detected speech and join lines that are close together."""
     padded = [(max(0.0, s - padding), min(duration, e + padding)) for s, e in speech]
-    kept = subtract(normalize(padded, join_gap), skips)
-    return [(s, e) for s, e in kept if e - s >= MIN_PIECE]
+    return normalize(padded, join_gap)
 
 
 def pauses(keep: list[Range], pause: float) -> list[float]:

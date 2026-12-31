@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from .core import media, pipeline
+from .core.edits import Edit, put
 from .core.ranges import format_time, parse_time
 
 
@@ -40,6 +41,8 @@ def main() -> None:
     p.add_argument("-o", "--output-dir", default="", help="default: next to each original")
     p.add_argument("--skip", type=skip_range, action="append", metavar="START-END",
                    help="e.g. 1:30-3:00; repeatable; applies to every file given")
+    p.add_argument("--ignore-chapters", action="store_true",
+                   help="keep OP/ED chapters, which are cut by default")
     p.add_argument("--subs", type=Path, help="cut by this subtitle file (single input only)")
     p.add_argument("--track", type=int, help="audio track number, starting at 1")
     p.add_argument("--padding", type=float, default=d.padding)
@@ -74,8 +77,10 @@ def main() -> None:
                 job.audio_track = a.track - 1
             if a.subs:
                 job.source = f"file:{a.subs.resolve()}"
-            if a.skip:
-                job.skips = a.skip
+            if a.ignore_chapters:
+                job.edits = tuple(e for e in job.edits if e.origin != "chapter")
+            for start, end in a.skip or []:
+                job.edits = put(job.edits, Edit(start, end))
             pipeline.run(job, settings)
             print(f"{path.name}: {format_time(round(job.in_length))} -> "
                   f"{format_time(round(job.out_length))}  {job.output}")

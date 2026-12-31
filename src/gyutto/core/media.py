@@ -66,6 +66,7 @@ class MediaInfo:
     duration: float
     audio: list[Track] = field(default_factory=list)
     subtitles: list[Track] = field(default_factory=list)
+    chapters: list[tuple[float, float, str]] = field(default_factory=list)  # start, end, title
 
     @property
     def default_audio(self) -> int:
@@ -103,11 +104,17 @@ def probe(path: Path) -> MediaInfo:
                 t.rate = s.codec_context.sample_rate or 48000
                 t.channels = s.codec_context.channels or 2
             duration = (c.duration or 0) / av.time_base
+            offset = (c.start_time or 0) / av.time_base  # our clock starts at 0
+            chapters = [
+                (float(ch["start"] * ch["time_base"]) - offset, float(ch["end"] * ch["time_base"]) - offset,
+                 ch["metadata"].get("title", ""))
+                for ch in c.chapters()
+            ]
     except (av.error.FFmpegError, OSError, ValueError) as e:
         raise MediaError("Can't read this file") from e
     if not audio:
         raise MediaError("No audio in this file")
-    return MediaInfo(duration, audio, subs)
+    return MediaInfo(duration, audio, subs, chapters)
 
 
 def ffmpeg_exe() -> str:

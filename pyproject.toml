@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "PySide6-Essentials>=6.7",
-    "av>=13",
+    "av>=15",
     "certifi",
     "imageio-ffmpeg>=0.6",
     "numpy>=2.0",
@@ -15,6 +15,7 @@ dependencies = [
     "onnxruntime>=1.20; sys_platform != 'win32'",
     "onnxruntime-directml>=1.20; sys_platform == 'win32'",
     "pysubs2>=1.7",
+    "sounddevice>=0.5",
 ]
 
 [project.scripts]
